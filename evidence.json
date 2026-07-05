@@ -1,0 +1,9 @@
+[
+ {"id":"text_phil_stu","dataset":"case_doug","text":"Text 2026-07-04 23:02. Phil to Stu: I lost Doug. Last I saw him he was by the Bellagio fountains talking to a guy in a white suit, then he vanished."},
+ {"id":"alan_chapel","dataset":"false_leads","text":"Group chat 2026-07-04 00:10. Alan (drunk, unreliable): Doug TOLD me he is getting married at the Little White Chapel at midnight, we have to stop him."},
+ {"id":"early_bellagio","dataset":"case_doug","text":"Text 2026-07-04 23:40. Stu to Phil: someone said Doug is passed out on the roof of the Bellagio, heading there now."},
+ {"id":"receipt_caesars","dataset":"case_doug","text":"Bar receipt. Caesars Palace, Lily's Rooftop Bar, 2026-07-04 00:48, table 12, 4 Old Fashioneds, charged to room. Signature on file: D. Billings."},
+ {"id":"photo_exif","dataset":"case_doug","text":"Photo metadata. IMG_2032.jpg captured 2026-07-04 00:51. GPS 36.1162,-115.1745 = rooftop of Caesars Palace, Las Vegas. Owner: Stu Price."},
+ {"id":"voicemail_unknown","dataset":"case_doug","text":"Voicemail transcript 2026-07-04 01:30 from +1-702-555-0148: this is the front desk, we have your friend up in room 2003, he is fine, someone come settle the bar tab."},
+ {"id":"hotel_registry","dataset":"case_doug","text":"Caesars Palace front desk record: room 2003 is registered to guest Doug Billings, check-in 2026-07-03. Doug Billings goes by Doug."}
+]

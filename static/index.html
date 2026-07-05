@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Where Is My Context</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.30.2/cytoscape.min.js"></script>
+<style>
+  :root { --bg:#0b0e14; --panel:#141925; --line:#222b3d; --txt:#e8edf6; --muted:#8b97ad;
+          --graph:#3ddc97; --vec:#ff6b6b; --accent:#5b8cff; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--txt);
+              font-family:-apple-system,Segoe UI,Roboto,sans-serif; }
+  #app { display:flex; height:100vh; }
+  #cy { flex:0 0 70%; height:100%; background:#0b0e14; }
+  #side { flex:1; padding:26px; overflow:auto; border-left:1px solid var(--line); }
+  h1 { font-size:30px; margin:0 0 4px; letter-spacing:.5px; }
+  .sub { color:var(--muted); font-size:15px; margin-bottom:22px; }
+  textarea { width:100%; height:78px; background:#0e131e; color:var(--txt); border:1px solid var(--line);
+             border-radius:10px; padding:12px; font-size:18px; resize:vertical; }
+  .row { display:flex; gap:12px; margin:14px 0; }
+  button { flex:1; padding:15px 12px; font-size:17px; font-weight:700; border:none; border-radius:10px;
+           color:#0b0e14; cursor:pointer; }
+  .bvec { background:var(--vec); } .bgraph { background:var(--graph); }
+  .bimprove { background:var(--accent); color:#fff; } .bforget { background:#f4a836; }
+  .breset { background:transparent; color:var(--muted); border:1px solid var(--line);
+            font-weight:600; font-size:13px; padding:9px; }
+  button:disabled { opacity:.5; cursor:wait; }
+  .ans { border-radius:12px; padding:16px; margin-top:16px; font-size:18px; line-height:1.5;
+         border:1px solid var(--line); background:var(--panel); white-space:pre-wrap; min-height:54px; }
+  .ans h3 { margin:0 0 8px; font-size:14px; text-transform:uppercase; letter-spacing:1px; }
+  .ans.vec h3 { color:var(--vec); } .ans.graph h3 { color:var(--graph); }
+  .ans .body { color:#fff; }
+  .ans .placeholder { color:var(--muted); }
+  .legend { margin-top:22px; font-size:14px; color:var(--muted); }
+  .legend span { display:inline-block; margin-right:14px; }
+  .dot { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:5px; vertical-align:middle; }
+  #status { margin-top:16px; font-size:14px; color:var(--muted); min-height:18px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="cy"></div>
+  <div id="side">
+    <h1>Where Is My Context</h1>
+    <div class="sub">Vector search finds the <i>most similar</i> clue. The graph <i>chains the facts</i>.</div>
+
+    <textarea id="q">Where is Doug right now and how do we reach him?</textarea>
+    <div class="row">
+      <button class="bvec"   onclick="ask('vector')">Ask (amnesia mode — vector RAG)</button>
+      <button class="bgraph" onclick="ask('graph')">Ask (memory mode — Cognee graph)</button>
+    </div>
+    <div class="row">
+      <button class="bimprove" onclick="improve()">Improve / memify</button>
+      <button class="bforget"  onclick="forget()">Forget false leads</button>
+    </div>
+    <div class="row">
+      <button class="breset" onclick="resetChain()">Reset view</button>
+    </div>
+
+    <div class="ans vec"><h3>Vector search</h3><div id="ansVec" class="body placeholder">— ask to compare —</div></div>
+    <div class="ans graph"><h3>Graph traversal</h3><div id="ansGraph" class="body placeholder">— ask to compare —</div></div>
+
+    <div id="status"></div>
+    <div class="legend" id="legend"></div>
+  </div>
+</div>
+
+<script>
+const COLORS = ["#5b8cff","#3ddc97","#ff6b6b","#f4a836","#c084fc","#22d3ee","#f472b6","#a3e635"];
+const typeColor = {};
+function colorFor(t){ if(!(t in typeColor)) typeColor[t]=COLORS[Object.keys(typeColor).length%COLORS.length]; return typeColor[t]; }
+
+// Clip long labels (TextSummary paragraphs / DocumentChunk sentences) so nodes don't turn
+// into tall vertical walls of text. Chain entities (doug, room 2003, ...) are all < 30 chars,
+// so this never affects the chain-animation matching.
+function clip(s){ s = s || ''; return s.length > 30 ? s.slice(0, 29).trimEnd() + '…' : s; }
+
+// Roomier layout so the 54 nodes spread out instead of overlapping.
+const LAYOUT = { name:'cose', animate:false, randomize:true, padding:45,
+                 nodeRepulsion:16000, idealEdgeLength:100, nodeOverlap:28,
+                 componentSpacing:120, gravity:0.3, numIter:1500,
+                 coolingFactor:0.95, initialTemp:230 };
+
+const cy = cytoscape({
+  container: document.getElementById('cy'),
+  style: [
+    { selector:'node', style:{
+        'background-color':'data(color)', 'label':'data(label)', 'color':'#e8edf6',
+        'font-size':'14px', 'font-weight':'bold', 'text-wrap':'wrap', 'text-max-width':'130px',
+        'text-valign':'center', 'text-halign':'center', 'text-outline-color':'#0b0e14',
+        'text-outline-width':3, 'width':46, 'height':46, 'border-width':2, 'border-color':'#0b0e14',
+        'transition-property':'opacity,width,height','transition-duration':'500ms' } },
+    { selector:'edge', style:{
+        'width':1.4, 'line-color':'#2b3345', 'target-arrow-color':'#2b3345',
+        'target-arrow-shape':'triangle', 'arrow-scale':0.7, 'curve-style':'bezier', 'opacity':0.6,
+        'label':'data(label)', 'font-size':'8px', 'color':'#5b6880',
+        'text-rotation':'autorotate', 'text-outline-color':'#0b0e14', 'text-outline-width':2,
+        'transition-property':'opacity','transition-duration':'500ms' } },
+    { selector:'.fading', style:{ 'opacity':0, 'width':1, 'height':1 } },
+    { selector:'.dim', style:{ 'opacity':0.12 } },
+    { selector:'node.chain-hi', style:{ 'opacity':1, 'width':66, 'height':66,
+        'border-width':5, 'border-color':'#ffd54a', 'z-index':999 } },
+    { selector:'node.pulse', style:{ 'width':90, 'height':90, 'border-width':9,
+        'border-color':'#ffe98a' } },
+    { selector:'edge.chain-link', style:{ 'opacity':1, 'width':5, 'line-color':'#ffd54a',
+        'line-style':'dashed', 'target-arrow-color':'#ffd54a', 'target-arrow-shape':'triangle',
+        'curve-style':'bezier', 'z-index':998 } }
+  ],
+  layout: LAYOUT
+});
+
+// ---- chain-lighting animation (client-side only; zero backend changes) ----
+// Ordered corkboard chain: person -> receipt alias -> bar -> hotel -> registry name -> ROOM 2003.
+// Matched case-insensitively against Cytoscape node labels (exact first, then substring).
+const CHAIN = ["doug", "d. billings", "lilys rooftop bar", "caesars palace", "doug billings", "room 2003"];
+window.STUB = false;  // in the devtools console type: STUB = true  (rehearse the animation with ZERO quota)
+const STUB_ANSWER = "Doug is reachable in Room 2003 at Caesars Palace — call the front desk at " +
+  "+1-702-555-0148 to settle his bar tab. (stubbed answer — no LLM call)";
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let pulseTimer = null, pulseNode = null;
+
+function chainNodes(){
+  const picked = [], used = new Set();
+  CHAIN.forEach(sub => {
+    const s = sub.toLowerCase();
+    let m = cy.nodes().filter(n => (n.data('label')||'').toLowerCase() === s && !used.has(n.id()));
+    if(m.length === 0) m = cy.nodes().filter(n => (n.data('label')||'').toLowerCase().includes(s) && !used.has(n.id()));
+    if(m.length){ used.add(m[0].id()); picked.push(m[0]); }
+  });
+  return picked;
+}
+
+function resetChain(){
+  if(pulseTimer){ clearInterval(pulseTimer); pulseTimer = null; }
+  if(pulseNode){ pulseNode.removeClass('pulse'); pulseNode = null; }
+  cy.elements().removeClass('dim chain-hi pulse');
+  cy.edges('.chain-link').remove();
+}
+
+async function lightChain(){
+  resetChain();
+  const nodes = chainNodes();
+  if(nodes.length === 0) return;              // never break: nothing matched -> do nothing
+  cy.elements().addClass('dim');              // dim the whole graph
+  for(let i = 0; i < nodes.length; i++){
+    nodes[i].removeClass('dim').addClass('chain-hi');   // restore + enlarge + gold border
+    if(i > 0){                                          // red-string link from the previous node
+      cy.add({ group:'edges', classes:'chain-link',
+               data:{ id:'chainlink-'+i, source:nodes[i-1].id(), target:nodes[i].id() } });
+    }
+    await sleep(430);
+  }
+  const last = nodes[nodes.length - 1];       // final node (Room 2003) pulses
+  pulseNode = last; let on = false;
+  pulseTimer = setInterval(() => { on = !on; last.toggleClass('pulse', on); }, 560);
+}
+
+let known = new Set();
+
+async function refresh(){
+  let data;
+  try { data = await (await fetch('/graph')).json(); }
+  catch(e){ return; }
+  const ids = new Set(data.nodes.map(n=>n.id));
+
+  // animate removals
+  cy.nodes().forEach(n => { if(!ids.has(n.id())){ n.addClass('fading'); n.connectedEdges().addClass('fading');
+      setTimeout(()=>{ if(cy.getElementById(n.id()).length) cy.remove(n); },520); } });
+
+  let added=false;
+  data.nodes.forEach(n => { if(cy.getElementById(n.id).length===0){
+      cy.add({ group:'nodes', data:{ id:n.id, label:clip(n.label), color:colorFor(n.type), type:n.type } }); added=true; } });
+  data.edges.forEach(e => { const eid=e.source+'->'+e.target+':'+e.label;
+      if(cy.getElementById(eid).length===0 && cy.getElementById(e.source).length && cy.getElementById(e.target).length){
+        cy.add({ group:'edges', data:{ id:eid, source:e.source, target:e.target, label:e.label } }); added=true; } });
+
+  if(added){ cy.layout(LAYOUT).run(); }
+  drawLegend();
+}
+
+function drawLegend(){
+  const el=document.getElementById('legend');
+  el.innerHTML = Object.keys(typeColor).map(t =>
+    `<span><span class="dot" style="background:${typeColor[t]}"></span>${t}</span>`).join('');
+}
+
+function setStatus(s){ document.getElementById('status').textContent = s; }
+
+async function ask(mode){
+  const q = document.getElementById('q').value;
+  const el = document.getElementById(mode==='vector'?'ansVec':'ansGraph');
+  el.className='body'; el.textContent='…thinking…';
+  setStatus('Asking ('+mode+')…');
+  resetChain();                                    // auto-reset any prior chain on every ask
+  if(STUB && mode==='graph'){                       // rehearse the animation with zero quota
+    el.textContent = STUB_ANSWER; setStatus(''); lightChain(); return;
+  }
+  try{
+    const r = await (await fetch('/recall',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({query:q,mode:mode})})).json();
+    el.textContent = r.answer || '(no answer)';
+    if(mode==='graph') lightChain();                // the chain lights up on the graph answer
+  }catch(e){ el.textContent='error: '+e; }
+  setStatus('');
+}
+
+async function improve(){
+  setStatus('Reconciling memory (improve)…');
+  await fetch('/improve',{method:'POST'});
+  await refresh(); setStatus('Memory improved.');
+}
+
+async function forget(){
+  setStatus('Forgetting false leads…');
+  await fetch('/forget',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({dataset:'false_leads'})});
+  await refresh(); setStatus('False leads forgotten.');
+}
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>
